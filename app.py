@@ -1,6 +1,7 @@
 import os
 import sys
 import textwrap
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
@@ -1107,17 +1108,21 @@ with tab_basket:
 
 
 # -------------------------------------------------------------
-# ABA 2: 📺 BENS DE CONSUMO (ELETRÔNICOS, ELETRODOMÉSTICOS, MÓVEIS)
+# ABA 3: 📺 BENS DE CONSUMO (ELETRÔNICOS, ELETRODOMÉSTICOS, MÓVEIS)
 # -------------------------------------------------------------
 with tab_varejo:
-    st.subheader("📺 Bens de Consumo & Grandes E-commerces")
-    st.caption("Varredura em tempo real nos maiores e-commerces do país (Amazon, Mercado Livre, Magalu, Shopee, Fast Shop, Casas Bahia, etc.) via motor Buscapé para eletrônicos, eletrodomésticos, informática e móveis.")
+    st.subheader("📺 Bens de Consumo — Busca Direta + Google Shopping")
+    st.caption(
+        "Motor multi-fontes com **filtro inteligente de precisão** (bloqueia acessórios, peças e modelos divergentes): "
+        "consulta em tempo real **APIs diretas de varejistas** (KaBuM! PIX, Carrefour, Webcontinental, Quero-Quero, Benoit, Lojas MM, Angeloni, Bemol), "
+        "**Lojas Oficiais de Fábrica** (Electrolux, Brastemp, Consul, Polishop) e **Google Shopping Brasil**."
+    )
 
     col_v_search, col_v_niche = st.columns([3, 1.3])
     with col_v_search:
         varejo_query = st.text_input(
-            "Produto de consumo que deseja cotar:",
-            placeholder="Ex: Smart TV 50 4K, Geladeira Frost Free, Playstation 5 Slim, Airfryer Mondial, Sofá 3 lugares...",
+            "Produto ou modelo exato que deseja cotar:",
+            placeholder="Ex: Playstation 5 Slim 1TB, Geladeira Brastemp Frost Free 375L, Smart TV 55 4K Samsung, Airfryer Mondial 4L...",
             key="varejo_search_input"
         )
     with col_v_niche:
@@ -1125,12 +1130,12 @@ with tab_varejo:
             "Sugestões de Produtos:",
             [
                 "Personalizado",
-                "📺 Smart TV 50 Polegadas 4K",
-                "❄️ Geladeira Frost Free Duplex",
+                "📺 Smart TV 55 Polegadas 4K",
+                "❄️ Geladeira Frost Free Brastemp",
                 "🎮 Playstation 5 Slim",
-                "🍳 Fritadeira Airfryer 4L",
-                "📱 iPhone 15 128GB",
-                "💻 Notebook Dell i5 16GB",
+                "🍳 Fritadeira Airfryer Mondial 4L",
+                "❄️ Ar Condicionado Split Inverter 12000 BTU",
+                "💻 Notebook i5 16GB SSD",
                 "🛋️ Sofá Retrátil 3 Lugares"
             ],
             key="varejo_niche_select"
@@ -1139,33 +1144,145 @@ with tab_varejo:
     # Preenche query automática se selecionou sugestão
     if varejo_niche != "Personalizado" and not varejo_query:
         if "Smart TV" in varejo_niche:
-            varejo_query = "Smart TV 50 Polegadas 4K"
+            varejo_query = "Smart TV 55 4K"
         elif "Geladeira" in varejo_niche:
-            varejo_query = "Geladeira Frost Free"
+            varejo_query = "Geladeira Frost Free Brastemp"
         elif "Playstation" in varejo_niche:
             varejo_query = "Playstation 5 Slim"
         elif "Airfryer" in varejo_niche:
-            varejo_query = "Fritadeira Airfryer Mondial"
-        elif "iPhone" in varejo_niche:
-            varejo_query = "iPhone 15 128GB"
+            varejo_query = "Airfryer Mondial 4L"
+        elif "Ar Condicionado" in varejo_niche:
+            varejo_query = "Ar Condicionado Split Inverter 12000 BTU"
         elif "Notebook" in varejo_niche:
-            varejo_query = "Notebook Dell i5"
+            varejo_query = "Notebook i5 16GB"
         elif "Sofá" in varejo_niche:
             varejo_query = "Sofa Retratil 3 Lugares"
 
-    col_btn_v, _ = st.columns([2, 3])
+    # Controles principais de precisão
+    col_vf1, col_vf2, col_vf3 = st.columns([2.2, 1.4, 1.4])
+    with col_vf1:
+        precision_mode = st.radio(
+            "🎯 Rigor da Busca:",
+            ["🎯 Precisão Alta (Exato / Sem Acessórios)", "🔎 Busca Ampla"],
+            horizontal=True,
+            key="varejo_precision_mode",
+            help="No modo Precisão Alta, descarta automaticamente acessórios (capas, tampas, suportes, peças) e modelos com especificações diferentes do buscado."
+        )
+        strict_match = ("Precisão Alta" in precision_mode)
+    with col_vf2:
+        st.write("")
+        exclude_used_v = st.checkbox(
+            "Ignorar usados / vitrine",
+            value=True,
+            key="varejo_exclude_used"
+        )
+    with col_vf3:
+        st.write("")
+        include_buscape_v = st.checkbox(
+            "Incluir Buscapé (opcional)",
+            value=False,
+            key="varejo_include_buscape",
+            help="Por padrão busca apenas em lojas diretas, fábricas e Google Shopping. Marque se quiser somar o Buscapé."
+        )
+
+    # Filtros Avançados e Configuração Google Shopping
+    google_configured_env = scraper_manager.is_google_shopping_configured(
+        serper_api_key=st.session_state.get("custom_serper_key"),
+        serpapi_api_key=st.session_state.get("custom_serpapi_key")
+    )
+    exp_label = (
+        "⚙️ Filtros Avançados & Fontes • 🟢 Google Shopping Ativo"
+        if google_configured_env
+        else "⚙️ Filtros Avançados & Ativar Google Shopping (Recomendado)"
+    )
+    with st.expander(exp_label, expanded=False):
+        col_fa1, col_fa2, col_fa3 = st.columns([1.1, 1.1, 2.2])
+        with col_fa1:
+            min_price_v = st.number_input("Preço mínimo (R$):", min_value=0.0, value=0.0, step=50.0, key="varejo_min_price")
+        with col_fa2:
+            max_price_v = st.number_input("Preço máximo (R$):", min_value=0.0, value=0.0, step=100.0, help="0 = sem limite", key="varejo_max_price")
+        with col_fa3:
+            exclude_terms_raw = st.text_input(
+                "Excluir palavras (separadas por vírgula):",
+                placeholder="Ex: 110v, mini, infantil, seminovo",
+                key="varejo_exclude_terms"
+            )
+
+        col_fs1, col_fs2, col_fs3 = st.columns(3)
+        with col_fs1:
+            use_direct_retail = st.checkbox("🏪 Varejistas Diretos (API)", value=True, key="varejo_src_direct")
+        with col_fs2:
+            use_brand_official = st.checkbox("🏭 Lojas Oficiais de Fábrica", value=True, key="varejo_src_brand")
+        with col_fs3:
+            use_google_shopping = st.checkbox("🔍 Google Shopping Brasil", value=True, key="varejo_src_google")
+
+        st.markdown("---")
+        st.caption(
+            "🔑 **Google Shopping Brasil (Amazon, Mercado Livre, Magalu, Shopee, Casas Bahia e +500 lojas):** "
+            "Configure `SERPER_API_KEY` no `.env` / Secrets do Streamlit ou cole abaixo (Serper.dev oferece **2.500 buscas gratuitas** sem cartão em serper.dev)."
+        )
+        col_gk1, col_gk2 = st.columns(2)
+        with col_gk1:
+            custom_serper_key = st.text_input(
+                "Serper.dev API Key (Google Shopping):",
+                value=st.session_state.get("custom_serper_key", ""),
+                type="password",
+                placeholder="Cole sua chave Serper.dev (opcional)",
+                key="input_serper_key"
+            )
+            st.session_state["custom_serper_key"] = custom_serper_key
+        with col_gk2:
+            custom_serpapi_key = st.text_input(
+                "SerpApi Key (Alternativa):",
+                value=st.session_state.get("custom_serpapi_key", ""),
+                type="password",
+                placeholder="Cole sua chave SerpApi (opcional)",
+                key="input_serpapi_key"
+            )
+            st.session_state["custom_serpapi_key"] = custom_serpapi_key
+
+    selected_groups = []
+    if use_google_shopping:
+        selected_groups.append("google_shopping")
+    if use_direct_retail:
+        selected_groups.append("direct_retail")
+    if use_brand_official:
+        selected_groups.append("brand_official")
+    if include_buscape_v:
+        selected_groups.append("aggregators")
+    if not selected_groups:
+        selected_groups = ["google_shopping", "direct_retail", "brand_official"]
+
+    exclude_terms_list = [t.strip() for t in exclude_terms_raw.split(",") if t.strip()] if exclude_terms_raw else None
+
+    def _run_retail_search(query_str: str, is_strict: bool):
+        return scraper_manager.search_all(
+            query=query_str,
+            include_retail=True,
+            include_supermarkets=False,
+            top_n=10,
+            sort_by_unit=False,
+            strict_match=is_strict,
+            min_price=min_price_v if min_price_v > 0 else None,
+            max_price=max_price_v if max_price_v > 0 else None,
+            exclude_terms=exclude_terms_list,
+            exclude_used=exclude_used_v,
+            retail_source_groups=selected_groups,
+            serper_api_key=st.session_state.get("custom_serper_key") or None,
+            serpapi_api_key=st.session_state.get("custom_serpapi_key") or None,
+        )
+
+    col_btn_v, col_gshop_link = st.columns([2.2, 2])
     with col_btn_v:
-        btn_search_varejo = st.button("🚀 Buscar Melhores Preços no Varejo", use_container_width=True, type="primary", key="btn_varejo_search")
+        btn_search_varejo = st.button("🚀 Caçar Menores Preços Reais", use_container_width=True, type="primary", key="btn_varejo_search")
+    with col_gshop_link:
+        if varejo_query:
+            gshop_direct_url = f"https://www.google.com.br/search?tbm=shop&hl=pt-BR&gl=BR&q={urllib.parse.quote(varejo_query)}"
+            st.link_button("🔎 Abrir também no Google Shopping", gshop_direct_url, use_container_width=True)
 
     if btn_search_varejo and varejo_query:
-        with st.spinner(f"Varrendo Amazon, Mercado Livre, Magalu e outros para '{varejo_query}'..."):
-            varejo_res = scraper_manager.search_all(
-                query=varejo_query,
-                include_retail=True,
-                include_supermarkets=False,
-                top_n=6,
-                sort_by_unit=False
-            )
+        with st.spinner(f"Consultando APIs diretas (KaBuM!, Carrefour, Webcontinental, Quero-Quero, Benoit, Lojas MM, Fábricas e Google Shopping) para '{varejo_query}'..."):
+            varejo_res = _run_retail_search(varejo_query, strict_match)
             st.session_state["varejo_results"] = varejo_res
             st.session_state["varejo_last_query"] = varejo_query
 
@@ -1174,17 +1291,45 @@ with tab_varejo:
         res_v = st.session_state["varejo_results"]
         stats_v = res_v.get("stats", {})
         top_v = res_v.get("top_prices", [])
+        diag_v = res_v.get("retail_diagnostics", {}) or {}
+        sources_accepted = res_v.get("active_sources_accepted", {}) or {}
+        gshop_active = res_v.get("google_shopping_active", False)
+
+        if not gshop_active:
+            st.info(
+                "💡 **Dica para preços ainda mais agressivos (Amazon, Mercado Livre, Magalu, Shopee e Casas Bahia):** "
+                "abra **⚙️ Filtros Avançados & Ativar Google Shopping** acima e cole uma chave gratuita da **Serper.dev** (2.500 buscas grátis) — "
+                "o Radar Julius passa a puxar o índice completo do Google Shopping Brasil automaticamente!"
+            )
+
+        raw_total = diag_v.get("raw_count", 0)
+        rejected_total = diag_v.get("rejected_count", 0) + diag_v.get("outliers_removed", 0)
 
         if not top_v:
-            st.warning(f"⚠️ Nenhuma oferta encontrada para \"{res_v.get('query')}\". Tente pesquisar por termos como marca ou modelo exato.")
+            st.warning(
+                f"⚠️ Nenhuma oferta com alta correspondência encontrada para \"{res_v.get('query')}\" "
+                f"({raw_total} anúncios brutos coletados, {rejected_total} descartados por serem acessórios ou modelos diferentes)."
+            )
+            if res_v.get("strict_match") and raw_total > 0:
+                if st.button("🔎 Tentar novamente em Modo Busca Ampla", key="btn_retry_broad_varejo"):
+                    with st.spinner("Refazendo busca em modo amplo..."):
+                        st.session_state["varejo_results"] = _run_retail_search(res_v.get("query", ""), False)
+                        st.rerun()
         else:
             col_v1, col_v2, col_v3, col_v4 = st.columns(4)
-            col_v1.metric("Menor Preço Encontrado", f"R$ {stats_v.get('min_price', 0.0):.2f}")
-            col_v2.metric("Preço Mais Alto", f"R$ {stats_v.get('max_price', 0.0):.2f}")
+            col_v1.metric("Menor Preço Real", f"R$ {stats_v.get('min_price', 0.0):.2f}")
+            col_v2.metric("Maior Preço (Mesmo Produto)", f"R$ {stats_v.get('max_price', 0.0):.2f}")
             col_v3.metric("Preço Médio", f"R$ {stats_v.get('avg_price', 0.0):.2f}")
             col_v4.metric("Economia Potencial", f"R$ {stats_v.get('potential_savings', 0.0):.2f}")
 
-            st.subheader(f"🏆 Top Melhores Preços para \"{res_v.get('query')}\"")
+            if sources_accepted:
+                src_summary = " • ".join(f"{src} ({cnt})" for src, cnt in sources_accepted.items())
+                st.caption(
+                    f"🛡️ **Filtro Anti-Ruído:** {raw_total} ofertas analisadas → **{res_v.get('total_found', 0)} ofertas exatas** "
+                    f"({rejected_total} acessórios/modelos fora do padrão descartados) | **Fontes:** {src_summary}"
+                )
+
+            st.subheader(f"🏆 Top {len(top_v)} Menores Preços para \"{res_v.get('query')}\"")
 
             for idx, item in enumerate(top_v, start=1):
                 is_top1 = (idx == 1)
@@ -1195,13 +1340,20 @@ with tab_varejo:
                 disc_html = f'<span class="discount-pill">-{item.discount_pct}% OFF</span>' if item.discount_pct else ''
                 right_price_html = f'<div style="text-align: right;">{orig_html}{disc_html}</div>'
 
+                match_pct = int(round((getattr(item, "relevance_score", 1.0) or 1.0) * 100))
+                source_lbl = getattr(item, "source", "") or "Varejo Direto"
+                match_badge = f'<span class="unit-badge" style="background-color: #14532d; color: #86efac; border: 1px solid #22c55e;">🎯 {match_pct}% match</span>'
+                source_badge = f'<span class="size-badge">📡 {source_lbl}</span>'
+                badges_row_html = f'<div class="badges-row">{match_badge}{source_badge}</div>'
+
                 card_html = (
                     f'<div class="{card_class}">'
                     f'<div class="card-body">'
                     f'<div class="card-info">'
                     f'<span class="julius-badge" style="background-color: {badge_color}; color: white;">{badge_text}</span>'
-                    f'<span class="store-badge-sub">🏪 {item.store} (Varejo Online)</span>'
+                    f'<span class="store-badge-sub">🏪 {item.store}</span>'
                     f'<h3 class="product-title">{item.title}</h3>'
+                    f'{badges_row_html}'
                     f'</div>'
                     f'<div class="card-pricing">'
                     f'<div><span class="price-tag">R$ {item.price:.2f}</span><div class="pack-sub">Preço à vista / Oferta</div></div>'
@@ -1212,7 +1364,7 @@ with tab_varejo:
                 )
 
                 st.markdown(card_html, unsafe_allow_html=True)
-                st.link_button(f"👉 Ir para Loja Oficial ({item.store})", item.url, use_container_width=True)
+                st.link_button(f"👉 Ir para Oferta ({item.store})", item.url, use_container_width=True)
 
             # Monitorar
             st.markdown("---")

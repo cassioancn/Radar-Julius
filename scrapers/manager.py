@@ -3,7 +3,22 @@ from typing import List, Dict, Any, Optional
 import concurrent.futures
 
 from .base import ProductItem
-from .retail import BuscapeScraper, MercadoLivreScraper, AmazonScraper, MagaluScraper, ShopeeScraper
+from .retail import (
+    GoogleShoppingScraper,
+    KabumScraper,
+    CarrefourRetailScraper,
+    WebcontinentalScraper,
+    QueroQueroScraper,
+    BenoitScraper,
+    LojasMMScraper,
+    AngeloniEletroScraper,
+    BemolScraper,
+    ElectroluxOficialScraper,
+    BrastempOficialScraper,
+    ConsulOficialScraper,
+    PolishopScraper,
+    BuscapeScraper,
+)
 from .supermarkets import (
     AtacadaoScraper,
     MacromixScraper,
@@ -16,17 +31,33 @@ from database.db import get_db
 from database.models import TrackedProduct, PriceCapture, HistoricalTopPrice
 from notifications.whatsapp_dispatcher import dispatch_price_drop_alert
 from utils.unit_parser import calculate_normalized_price
+from utils.relevance import filter_and_deduplicate_retail
+
 
 class ScraperManager:
-    """Orquestrador central de busca, ranqueamento Top 5 e atualização do Top 3 histórico."""
+    """Orquestrador central de busca, filtragem inteligente de relevância e atualização do Top 3 histórico."""
 
     def __init__(self):
+        self.google_shopping_scraper = GoogleShoppingScraper()
         self.retail_scrapers = [
+            # 1. Google Shopping Brasil (quando SERPER_API_KEY ou SERPAPI_API_KEY estiver configurada)
+            self.google_shopping_scraper,
+            # 2. Grandes varejistas diretos via API JSON / VTEX Intelligent Search (100% gratuitos e ao vivo)
+            KabumScraper(),
+            CarrefourRetailScraper(),
+            WebcontinentalScraper(),
+            QueroQueroScraper(),
+            BenoitScraper(),
+            LojasMMScraper(),
+            AngeloniEletroScraper(),
+            BemolScraper(),
+            # 3. Lojas oficiais de fábrica (VTEX direto)
+            ElectroluxOficialScraper(),
+            BrastempOficialScraper(),
+            ConsulOficialScraper(),
+            PolishopScraper(),
+            # 4. Agregador complementar (opcional)
             BuscapeScraper(),
-            MercadoLivreScraper(),
-            AmazonScraper(),
-            MagaluScraper(),
-            ShopeeScraper()
         ]
         self.supermarket_scrapers = [
             AtacadaoScraper(),
@@ -36,6 +67,16 @@ class ScraperManager:
             MacromixScraper(),
             StockCenterScraper()
         ]
+
+    def is_google_shopping_configured(
+        self,
+        serper_api_key: Optional[str] = None,
+        serpapi_api_key: Optional[str] = None
+    ) -> bool:
+        return self.google_shopping_scraper.is_configured(
+            serper_api_key=serper_api_key,
+            serpapi_api_key=serpapi_api_key
+        )
 
     def search_all(
         self,
@@ -48,23 +89,40 @@ class ScraperManager:
         top_n: int = 5,
         target_unit: Optional[str] = None,
         sort_by_unit: bool = False,
-        filter_unit_match: bool = False
+        filter_unit_match: bool = False,
+        strict_match: bool = True,
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        exclude_terms: Optional[List[str]] = None,
+        exclude_used: bool = True,
+        retail_source_groups: Optional[List[str]] = None,
+        serper_api_key: Optional[str] = None,
+        serpapi_api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executa busca concorrente em todas as fontes selecionadas.
-        Normaliza preços por unidade (R$/kg, R$/L, R$/un) e ranqueia pelo menor preço ou melhor custo-benefício.
+        Para varejo, aplica motor de precisão/relevância (anti-acessórios, anti-modelos errados e anti-outliers).
+        Para supermercados, normaliza preços por unidade (R$/kg, R$/L, R$/un).
         """
         active_scrapers = []
         if include_retail:
-            active_scrapers.extend(self.retail_scrapers)
+            allowed_groups = set(retail_source_groups) if retail_source_groups is not None else None
+            for s in self.retail_scrapers:
+                s_group = getattr(s, "source_group", "direct_retail")
+                if allowed_groups is not None and s_group not in allowed_groups:
+                    continue
+                active_scrapers.append(s)
+
         if include_supermarkets:
             active_scrapers.extend(self.supermarket_scrapers)
 
-        all_items: List[ProductItem] = []
+        retail_items: List[ProductItem] = []
+        supermarket_items: List[ProductItem] = []
+        source_raw_counts: Dict[str, int] = {}
 
         def _run_scraper(scraper):
             try:
-                kwargs = {}
+                kwargs: Dict[str, Any] = {}
                 if scraper.store_type == "supermarket":
                     if city:
                         kwargs["city"] = city
@@ -72,18 +130,46 @@ class ScraperManager:
                         kwargs["uf"] = uf
                     if cep:
                         kwargs["cep"] = cep
-                return scraper.search(query=query, limit=5, **kwargs)
+                    return scraper.store_name, scraper.store_type, scraper.search(query=query, limit=5, **kwargs)
+                else:
+                    if getattr(scraper, "source_group", "") == "google_shopping":
+                        kwargs["serper_api_key"] = serper_api_key
+                        kwargs["serpapi_api_key"] = serpapi_api_key
+                        fetch_limit = 30
+                    else:
+                        fetch_limit = 18
+                    return scraper.store_name, scraper.store_type, scraper.search(query=query, limit=fetch_limit, **kwargs)
             except Exception:
-                return []
+                return scraper.store_name, scraper.store_type, []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        max_workers = min(max(len(active_scrapers), 4), 16)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(_run_scraper, s) for s in active_scrapers]
             for future in concurrent.futures.as_completed(futures):
-                res = future.result()
+                s_name, s_type, res = future.result()
+                source_raw_counts[s_name] = len(res) if res else 0
                 if res:
-                    all_items.extend(res)
+                    if s_type == "supermarket":
+                        supermarket_items.extend(res)
+                    else:
+                        retail_items.extend(res)
 
-        # 1. Normalização de Preço Unitário (kg, L, un)
+        # 1. Filtragem inteligente de relevância e anti-acessórios para Bens de Consumo (varejo)
+        retail_diagnostics: Dict[str, Any] = {}
+        if include_retail:
+            retail_items, retail_diagnostics = filter_and_deduplicate_retail(
+                query=query,
+                items=retail_items,
+                strict=strict_match,
+                min_price=min_price,
+                max_price=max_price,
+                exclude_terms=exclude_terms,
+                exclude_used=exclude_used
+            )
+
+        all_items: List[ProductItem] = retail_items + supermarket_items
+
+        # 2. Normalização de Preço Unitário (kg, L, un) — principalmente para supermercados
         for item in all_items:
             norm = calculate_normalized_price(
                 price=item.price,
@@ -102,37 +188,41 @@ class ScraperManager:
                 item.unit_label = None
                 item.detected_size = norm.get("detected_size", "Embalagem Padrão")
 
-        # 2. Filtragem opcional por unidade alvo (ex: apenas quilo ou apenas litro)
+        # 3. Filtragem opcional por unidade alvo (ex: apenas quilo ou apenas litro)
         if filter_unit_match and target_unit and target_unit != "auto":
             matched = [it for it in all_items if it.has_unit_price and (
                 (target_unit == "kg" and "kg" in (it.unit_label or "").lower()) or
                 (target_unit == "L" and "/ l" in (it.unit_label or "").lower()) or
                 (target_unit == "un" and "/ un" in (it.unit_label or "").lower())
             )]
-            # Se encontrar correspondentes, filtra; se não, mantém todos para não deixar vazio
             if matched:
                 all_items = matched
 
-        # 3. Ordenação: por menor custo unitário OU por menor preço total do pacote
+        # 4. Ordenação: por menor custo unitário OU por menor preço total
         if sort_by_unit:
-            # Itens com unidade normalizada vêm na frente ordenados pelo menor preço unitário
             all_items.sort(key=lambda x: (0 if x.has_unit_price else 1, x.unit_price if x.has_unit_price else x.price))
         else:
-            all_items.sort(key=lambda x: x.price)
+            all_items.sort(key=lambda x: (x.price, -(getattr(x, "relevance_score", 1.0))))
 
         # Top N melhores preços
         top_items = all_items[:top_n]
 
         # Estatísticas da busca
         avg_price = sum(item.price for item in all_items) / len(all_items) if all_items else 0.0
-        min_price = top_items[0].price if top_items else 0.0
-        max_price = all_items[-1].price if all_items else 0.0
-        potential_savings = max_price - min_price if all_items else 0.0
+        min_price_val = top_items[0].price if top_items else 0.0
+        max_price_val = all_items[-1].price if all_items else 0.0
+        potential_savings = max_price_val - min_price_val if all_items else 0.0
 
         # Estatísticas de unidade quando aplicável
         items_with_unit = [it for it in top_items if it.has_unit_price and it.unit_price]
         min_unit_price = min((it.unit_price for it in items_with_unit), default=0.0) if items_with_unit else 0.0
         max_unit_price = max((it.unit_price for it in items_with_unit), default=0.0) if items_with_unit else 0.0
+
+        # Fontes que efetivamente retornaram ofertas aceitas
+        active_sources_accepted: Dict[str, int] = {}
+        for it in all_items:
+            src = it.source or it.store or "Varejo"
+            active_sources_accepted[src] = active_sources_accepted.get(src, 0) + 1
 
         return {
             "query": query,
@@ -142,9 +232,17 @@ class ScraperManager:
             "all_results": all_items,
             "sort_by_unit": sort_by_unit,
             "target_unit": target_unit,
+            "strict_match": strict_match,
+            "source_raw_counts": source_raw_counts,
+            "active_sources_accepted": active_sources_accepted,
+            "retail_diagnostics": retail_diagnostics,
+            "google_shopping_active": self.is_google_shopping_configured(
+                serper_api_key=serper_api_key,
+                serpapi_api_key=serpapi_api_key
+            ),
             "stats": {
-                "min_price": round(min_price, 2),
-                "max_price": round(max_price, 2),
+                "min_price": round(min_price_val, 2),
+                "max_price": round(max_price_val, 2),
                 "avg_price": round(avg_price, 2),
                 "potential_savings": round(potential_savings, 2),
                 "min_unit_price": round(min_unit_price, 2),
@@ -203,7 +301,6 @@ class ScraperManager:
             if old_price and old_price > 0 and best_current.price < old_price:
                 drop_pct = ((old_price - best_current.price) / old_price) * 100.0
                 if drop_pct >= product.target_drop_pct:
-                    # Dispara notificação via WhatsApp direto em código
                     alert_details = dispatch_price_drop_alert(
                         product_id=product.id,
                         product_name=product.name,
@@ -232,7 +329,6 @@ class ScraperManager:
                 HistoricalTopPrice.product_id == product.id
             ).all()
 
-            # Consolida candidatos históricos
             candidates = []
             for h in existing_history:
                 candidates.append({
@@ -252,7 +348,6 @@ class ScraperManager:
                     "captured_at": now
                 })
 
-            # Remove duplicados por chave (store_name, price) e ordena pelo menor preço
             seen = set()
             unique_candidates = []
             for c in sorted(candidates, key=lambda x: x["price"]):
@@ -261,10 +356,8 @@ class ScraperManager:
                     seen.add(key)
                     unique_candidates.append(c)
 
-            # Mantém apenas os 3 melhores
             top_3 = unique_candidates[:3]
 
-            # Limpa e regrava top 3 com rank 1, 2, 3
             db.query(HistoricalTopPrice).filter(HistoricalTopPrice.product_id == product.id).delete()
             for idx, c in enumerate(top_3, start=1):
                 db.add(HistoricalTopPrice(

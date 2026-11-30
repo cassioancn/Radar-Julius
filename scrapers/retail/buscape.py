@@ -1,24 +1,26 @@
-import re
 import urllib.parse
 from typing import List
 from bs4 import BeautifulSoup
 from ..base import BaseScraper, ProductItem, parse_price_brl
 
+
 class BuscapeScraper(BaseScraper):
     """
-    Scraper do Buscapé: captura em tempo real preços e ofertas reais dos maiores
-    varejistas do Brasil (Amazon, Mercado Livre, Shopee, Magalu, Fast Shop, Casas Bahia, etc.).
+    Scraper complementar do Buscapé (agregador opcional).
+    Captura até 20 cards para alimentar o motor de relevância junto às lojas diretas
+    e ao Google Shopping.
     """
 
     def __init__(self):
-        super().__init__(store_name="Buscapé Varejo", store_type="retail")
+        super().__init__(store_name="Buscapé", store_type="retail")
+        self.source_group = "aggregators"
         self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "pt-BR,pt;q=0.9"
         })
 
-    def search(self, query: str, limit: int = 15, **kwargs) -> List[ProductItem]:
+    def search(self, query: str, limit: int = 20, **kwargs) -> List[ProductItem]:
         items: List[ProductItem] = []
         encoded = urllib.parse.quote(query)
         url = f"https://www.buscape.com.br/search?q={encoded}"
@@ -28,7 +30,7 @@ class BuscapeScraper(BaseScraper):
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, "lxml")
                 cards = soup.select("[data-testid='product-card']")
-                for card in cards[:limit * 2]:
+                for card in cards[:max(limit * 2, 24)]:
                     title_el = card.select_one("[data-testid='product-card::name']")
                     price_el = card.select_one("[data-testid='product-card::price']")
                     merchant_el = card.select_one("[class*='BestOfferMerchant']")
@@ -59,7 +61,8 @@ class BuscapeScraper(BaseScraper):
                         store=store_display,
                         store_type=self.store_type,
                         url=link_url,
-                        image_url=img_url
+                        image_url=img_url,
+                        source="Buscapé (Agregador)"
                     ))
 
                     if len(items) >= limit:
@@ -68,4 +71,3 @@ class BuscapeScraper(BaseScraper):
             pass
 
         return items
-

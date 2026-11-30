@@ -34,6 +34,8 @@ class ProductItem:
     detected_size: Optional[str] = None
     has_unit_price: bool = False
     regional_confirmed: Optional[bool] = None
+    source: str = ""
+    relevance_score: float = 1.0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
