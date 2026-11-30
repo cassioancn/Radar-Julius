@@ -36,6 +36,7 @@ class ProductItem:
     regional_confirmed: Optional[bool] = None
     source: str = ""
     relevance_score: float = 1.0
+    search_metadata: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

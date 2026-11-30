@@ -1113,9 +1113,9 @@ with tab_basket:
 with tab_varejo:
     st.subheader("📺 Bens de Consumo — Busca Direta + Google Shopping")
     st.caption(
-        "Motor multi-fontes com **filtro inteligente de precisão** (bloqueia acessórios, peças e modelos divergentes): "
-        "consulta em tempo real **APIs diretas de varejistas** (KaBuM! PIX, Carrefour, Webcontinental, Quero-Quero, Benoit, Lojas MM, Angeloni, Bemol), "
-        "**Lojas Oficiais de Fábrica** (Electrolux, Brastemp, Consul, Polishop) e **Google Shopping Brasil**."
+        "Motor multi-fontes com **filtro rigoroso de categoria, marca, modelo e voltagem** (bloqueia acessórios, peças, kits e modelos divergentes): "
+        "consulta em tempo real **APIs diretas** (KaBuM! PIX, Carrefour, Webcontinental, Quero-Quero, Benoit, Lojas MM, Angeloni, Bemol, Fujioka), "
+        "**Lojas Oficiais de Fábrica** (Oster, Electrolux, Brastemp, Consul, Midea, Samsung, Arno, Britânia, Philco, Shopclub, Polishop) e **Google Shopping Brasil**."
     )
 
     col_v_search, col_v_niche = st.columns([3, 1.3])
@@ -1342,7 +1342,10 @@ with tab_varejo:
 
                 match_pct = int(round((getattr(item, "relevance_score", 1.0) or 1.0) * 100))
                 source_lbl = getattr(item, "source", "") or "Varejo Direto"
-                match_badge = f'<span class="unit-badge" style="background-color: #14532d; color: #86efac; border: 1px solid #22c55e;">🎯 {match_pct}% match</span>'
+                if match_pct >= 85:
+                    match_badge = f'<span class="unit-badge" style="background-color: #14532d; color: #86efac; border: 1px solid #22c55e;">🎯 {match_pct}% match exato</span>'
+                else:
+                    match_badge = f'<span class="unit-badge" style="background-color: #1e3a5f; color: #bae6fd; border: 1px solid #38bdf8;">🔎 {match_pct}% similar (mesma marca)</span>'
                 source_badge = f'<span class="size-badge">📡 {source_lbl}</span>'
                 badges_row_html = f'<div class="badges-row">{match_badge}{source_badge}</div>'
 

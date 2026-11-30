@@ -1,14 +1,14 @@
 import urllib.parse
-from typing import List
+from typing import List, Optional
 from bs4 import BeautifulSoup
 from ..base import BaseScraper, ProductItem, parse_price_brl
+from utils.relevance import build_search_queries
 
 
 class BuscapeScraper(BaseScraper):
     """
     Scraper complementar do Buscapé (agregador opcional).
-    Captura até 20 cards para alimentar o motor de relevância junto às lojas diretas
-    e ao Google Shopping.
+    Usa query limpa para evitar zero resultados com vírgulas/termos longos.
     """
 
     def __init__(self):
@@ -20,9 +20,11 @@ class BuscapeScraper(BaseScraper):
             "Accept-Language": "pt-BR,pt;q=0.9"
         })
 
-    def search(self, query: str, limit: int = 20, **kwargs) -> List[ProductItem]:
+    def search(self, query: str, limit: int = 20, search_queries: Optional[List[str]] = None, **kwargs) -> List[ProductItem]:
         items: List[ProductItem] = []
-        encoded = urllib.parse.quote(query)
+        clean_qs = search_queries or build_search_queries(query)
+        q_use = (clean_qs[0] if clean_qs else query) or query
+        encoded = urllib.parse.quote(q_use)
         url = f"https://www.buscape.com.br/search?q={encoded}"
 
         try:

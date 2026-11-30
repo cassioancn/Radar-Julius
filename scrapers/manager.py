@@ -13,9 +13,17 @@ from .retail import (
     LojasMMScraper,
     AngeloniEletroScraper,
     BemolScraper,
+    FujiokaScraper,
+    OsterOficialScraper,
     ElectroluxOficialScraper,
+    ShopclubScraper,
     BrastempOficialScraper,
     ConsulOficialScraper,
+    BritaniaOficialScraper,
+    PhilcoOficialScraper,
+    ArnoOficialScraper,
+    MideaOficialScraper,
+    SamsungOficialScraper,
     PolishopScraper,
     BuscapeScraper,
 )
@@ -31,7 +39,11 @@ from database.db import get_db
 from database.models import TrackedProduct, PriceCapture, HistoricalTopPrice
 from notifications.whatsapp_dispatcher import dispatch_price_drop_alert
 from utils.unit_parser import calculate_normalized_price
-from utils.relevance import filter_and_deduplicate_retail
+from utils.relevance import (
+    filter_and_deduplicate_retail,
+    build_search_queries,
+    extract_brands,
+)
 
 
 class ScraperManager:
@@ -51,10 +63,18 @@ class ScraperManager:
             LojasMMScraper(),
             AngeloniEletroScraper(),
             BemolScraper(),
-            # 3. Lojas oficiais de fábrica (VTEX direto)
+            FujiokaScraper(),
+            # 3. Lojas oficiais de fábrica (VTEX direto — acionadas de forma inteligente pela marca)
+            OsterOficialScraper(),
             ElectroluxOficialScraper(),
+            ShopclubScraper(),
             BrastempOficialScraper(),
             ConsulOficialScraper(),
+            BritaniaOficialScraper(),
+            PhilcoOficialScraper(),
+            ArnoOficialScraper(),
+            MideaOficialScraper(),
+            SamsungOficialScraper(),
             PolishopScraper(),
             # 4. Agregador complementar (opcional)
             BuscapeScraper(),
@@ -101,9 +121,12 @@ class ScraperManager:
     ) -> Dict[str, Any]:
         """
         Executa busca concorrente em todas as fontes selecionadas.
-        Para varejo, aplica motor de precisão/relevância (anti-acessórios, anti-modelos errados e anti-outliers).
-        Para supermercados, normaliza preços por unidade (R$/kg, R$/L, R$/un).
+        Para varejo, gera queries limpas (sem vírgulas/ruído), consulta APIs diretas + fábricas relevantes
+        e aplica motor de precisão/relevância (categoria, marca, modelo, voltagem e anti-acessórios).
         """
+        retail_search_queries = build_search_queries(query) if include_retail else []
+        query_brands = set(extract_brands(query)) if include_retail else set()
+
         active_scrapers = []
         if include_retail:
             allowed_groups = set(retail_source_groups) if retail_source_groups is not None else None
@@ -111,6 +134,12 @@ class ScraperManager:
                 s_group = getattr(s, "source_group", "direct_retail")
                 if allowed_groups is not None and s_group not in allowed_groups:
                     continue
+                # Otimização inteligente: se o usuário digitou uma marca específica (ex: "oster"),
+                # só consulta lojas oficiais de fábrica compatíveis com aquela marca!
+                if s_group == "brand_official" and query_brands:
+                    brand_kws = set(getattr(s, "brand_keywords", set()) or ())
+                    if brand_kws and not (query_brands & brand_kws):
+                        continue
                 active_scrapers.append(s)
 
         if include_supermarkets:
@@ -132,17 +161,19 @@ class ScraperManager:
                         kwargs["cep"] = cep
                     return scraper.store_name, scraper.store_type, scraper.search(query=query, limit=5, **kwargs)
                 else:
-                    if getattr(scraper, "source_group", "") == "google_shopping":
+                    s_group = getattr(scraper, "source_group", "")
+                    if s_group == "google_shopping":
                         kwargs["serper_api_key"] = serper_api_key
                         kwargs["serpapi_api_key"] = serpapi_api_key
-                        fetch_limit = 30
+                        clean_g_query = " ".join(query.replace(",", " ").split())
+                        return scraper.store_name, scraper.store_type, scraper.search(query=clean_g_query, limit=30, **kwargs)
                     else:
-                        fetch_limit = 18
-                    return scraper.store_name, scraper.store_type, scraper.search(query=query, limit=fetch_limit, **kwargs)
+                        kwargs["search_queries"] = retail_search_queries
+                        return scraper.store_name, scraper.store_type, scraper.search(query=query, limit=20, **kwargs)
             except Exception:
                 return scraper.store_name, scraper.store_type, []
 
-        max_workers = min(max(len(active_scrapers), 4), 16)
+        max_workers = min(max(len(active_scrapers), 4), 18)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(_run_scraper, s) for s in active_scrapers]
             for future in concurrent.futures.as_completed(futures):
@@ -169,7 +200,7 @@ class ScraperManager:
 
         all_items: List[ProductItem] = retail_items + supermarket_items
 
-        # 2. Normalização de Preço Unitário (kg, L, un) — principalmente para supermercados
+        # 2. Normalização de Preço Unitário (kg, L, un)
         for item in all_items:
             norm = calculate_normalized_price(
                 price=item.price,
@@ -188,7 +219,7 @@ class ScraperManager:
                 item.unit_label = None
                 item.detected_size = norm.get("detected_size", "Embalagem Padrão")
 
-        # 3. Filtragem opcional por unidade alvo (ex: apenas quilo ou apenas litro)
+        # 3. Filtragem opcional por unidade alvo
         if filter_unit_match and target_unit and target_unit != "auto":
             matched = [it for it in all_items if it.has_unit_price and (
                 (target_unit == "kg" and "kg" in (it.unit_label or "").lower()) or
@@ -198,27 +229,30 @@ class ScraperManager:
             if matched:
                 all_items = matched
 
-        # 4. Ordenação: por menor custo unitário OU por menor preço total
+        # 4. Ordenação:
+        #    - Supermercados: menor custo unitário ou menor preço da embalagem
+        #    - Varejo: primeiro faixa de match exato (>= 0.85) sobre match amplo, depois menor preço
         if sort_by_unit:
             all_items.sort(key=lambda x: (0 if x.has_unit_price else 1, x.unit_price if x.has_unit_price else x.price))
+        elif include_retail and not include_supermarkets:
+            all_items.sort(key=lambda x: (0 if getattr(x, "relevance_score", 1.0) >= 0.85 else 1, x.price, -(getattr(x, "relevance_score", 1.0))))
         else:
             all_items.sort(key=lambda x: (x.price, -(getattr(x, "relevance_score", 1.0))))
 
-        # Top N melhores preços
         top_items = all_items[:top_n]
 
-        # Estatísticas da busca
-        avg_price = sum(item.price for item in all_items) / len(all_items) if all_items else 0.0
-        min_price_val = top_items[0].price if top_items else 0.0
-        max_price_val = all_items[-1].price if all_items else 0.0
-        potential_savings = max_price_val - min_price_val if all_items else 0.0
+        # Estatísticas calculadas sobre os preços reais válidos
+        stats_pool = all_items if all_items else []
+        prices_only = [it.price for it in stats_pool]
+        avg_price = sum(prices_only) / len(prices_only) if prices_only else 0.0
+        min_price_val = min(prices_only) if prices_only else 0.0
+        max_price_val = max(prices_only) if prices_only else 0.0
+        potential_savings = max_price_val - min_price_val if prices_only else 0.0
 
-        # Estatísticas de unidade quando aplicável
         items_with_unit = [it for it in top_items if it.has_unit_price and it.unit_price]
         min_unit_price = min((it.unit_price for it in items_with_unit), default=0.0) if items_with_unit else 0.0
         max_unit_price = max((it.unit_price for it in items_with_unit), default=0.0) if items_with_unit else 0.0
 
-        # Fontes que efetivamente retornaram ofertas aceitas
         active_sources_accepted: Dict[str, int] = {}
         for it in all_items:
             src = it.source or it.store or "Varejo"
@@ -226,6 +260,7 @@ class ScraperManager:
 
         return {
             "query": query,
+            "search_queries_used": retail_search_queries,
             "timestamp": datetime.utcnow().isoformat(),
             "total_found": len(all_items),
             "top_prices": top_items,
@@ -279,7 +314,6 @@ class ScraperManager:
             now = datetime.utcnow()
             product.last_checked_at = now
 
-            # 1. Grava as capturas atuais do Top 5
             for item in top_items:
                 capture = PriceCapture(
                     product_id=product.id,
@@ -296,7 +330,6 @@ class ScraperManager:
                 )
                 db.add(capture)
 
-            # 2. Verificação de Alerta de Queda de Preço >= X%
             old_price = product.last_best_price
             if old_price and old_price > 0 and best_current.price < old_price:
                 drop_pct = ((old_price - best_current.price) / old_price) * 100.0
@@ -320,11 +353,9 @@ class ScraperManager:
                     )
                     alert_dispatched = True
 
-            # Atualiza o último melhor preço conhecido
             if not product.last_best_price or best_current.price < product.last_best_price:
                 product.last_best_price = best_current.price
 
-            # 3. Atualização dos 3 Melhores Preços Históricos de Todos os Tempos
             existing_history = db.query(HistoricalTopPrice).filter(
                 HistoricalTopPrice.product_id == product.id
             ).all()
@@ -388,7 +419,6 @@ class ScraperManager:
         custom_name: Optional[str] = None,
         target_url: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Extrai as informações de um link de produto e cadastra no monitoramento específico."""
         from .url_scraper import track_specific_url as _track
         return _track(
             url=url,
@@ -408,7 +438,6 @@ class ScraperManager:
         provider: Optional[str] = None,
         custom_url: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Varre um link específico já cadastrado, verifica quedas e dispara alerta WhatsApp se houver queda >= X%."""
         from .url_scraper import check_and_persist_tracked_url as _check
         return _check(
             product_id=product_id,
