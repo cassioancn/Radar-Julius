@@ -28,23 +28,41 @@ O **Radar Julius** é uma aplicação completa de inteligência de compras e web
 
 ```
 Radar Julius/
-├── app.py                      # Dashboard Interativo Streamlit
+├── app.py                      # Roteador st.navigation + inicialização PWA/DB
+├── assets/
+│   ├── radar_julius_logo.svg   # Marca vetorial dark-mode (sidebar)
+│   ├── julius.jpg              # Avatar Julius Rock
+│   └── apple-touch-icon.png    # Ícone PWA iOS
+├── components/
+│   ├── ui.py                   # Sistema de design Carbon Emerald & Vault Mint + cards integrados
+│   └── state.py                # Estado global de CEP, raio, monitor e cache geo
+├── views/
+│   ├── mercado.py              # Supermercados por custo-benefício (kg/L/un)
+│   ├── cesto.py                # Cesto de compras otimizado (Modo Julius vs. loja única)
+│   ├── varejo.py               # Bens de consumo (APIs diretas, fábricas e Google Shopping)
+│   ├── cupons.py               # Rastreador de cupons ativos
+│   ├── monitor.py              # Produtos/links monitorados, Top 3 histórico e agendador
+│   ├── whatsapp.py             # Configuração de alertas WhatsApp e log
+│   └── mercados_proximos.py    # Descoberta geográfica de mercados no raio do CEP
 ├── requirements.txt            # Dependências Python
-├── .env.example                # Configurações de ambiente (Neon, n8n, etc.)
+├── .env.example                # Configurações de ambiente (Neon, WhatsApp, Serper, etc.)
 ├── database/
 │   ├── db.py                   # Conexão SQLAlchemy com Neon / Postgres local / SQLite
 │   └── models.py               # Modelos: TrackedProduct, PriceCapture, HistoricalTopPrice, NotificationLog
 ├── scrapers/
 │   ├── base.py                 # Interface base e modelo ProductItem
-│   ├── manager.py              # Orquestrador de busca e consolidação Top 5
-│   ├── retail/                 # Mercado Livre, Amazon, Magalu, Shopee
-│   └── supermarkets/           # Atacadão, Macromix, Rissul, Stock Center
+│   ├── manager.py              # Orquestrador de busca, filtro anti-ruído e consolidação
+│   ├── retail/                 # APIs diretas, lojas oficiais de fábrica e Google Shopping
+│   └── supermarkets/           # Atacadão, Zaffari/Bourbon, Rissul, Viezzer, Macromix, Stock Center
 ├── geo/
-│   └── locator.py              # Consulta ViaCEP e mapeamento de redes locais
+│   └── locator.py              # Consulta ViaCEP, descoberta OSM e mapeamento regional
 ├── notifications/
-│   └── n8n_dispatcher.py       # Disparador de Webhook com templates para n8n
-└── services/
-    └── monitor_service.py      # Serviço em background de verificação periódica
+│   └── whatsapp_dispatcher.py  # Disparador WhatsApp (CallMeBot / Evolution / wa.me)
+├── services/
+│   ├── basket_service.py       # Otimizador multi-lojas de cesta de compras
+│   └── monitor_service.py      # Serviço em background (APScheduler)
+└── tests/
+    └── test_ui_smoke.py        # Smoke tests das 7 vistas via AppTest
 ```
 
 ---

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 286 64" width="286" height="64">
+  <defs>
+    <linearGradient id="emeraldPulse" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <radialGradient id="sweepGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Radar Pulse Mark -->
+  <g transform="translate(8, 6)">
+    <circle cx="26" cy="26" r="24" fill="url(#sweepGlow)" stroke="url(#emeraldPulse)" stroke-width="2"/>
+    <circle cx="26" cy="26" r="15.5" fill="none" stroke="#10B981" stroke-width="1.4" stroke-opacity="0.55"/>
+    <circle cx="26" cy="26" r="7.5" fill="none" stroke="#34D399" stroke-width="1.4" stroke-opacity="0.75"/>
+    <!-- Crosshairs -->
+    <line x1="26" y1="2" x2="26" y2="10" stroke="#34D399" stroke-width="1.6" stroke-linecap="round"/>
+    <line x1="26" y1="42" x2="26" y2="50" stroke="#10B981" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.6"/>
+    <line x1="2" y1="26" x2="10" y2="26" stroke="#10B981" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.6"/>
+    <line x1="42" y1="26" x2="50" y2="26" stroke="#34D399" stroke-width="1.6" stroke-linecap="round"/>
+    <!-- Radar Sweep Beam + Ping -->
+    <path d="M 26,26 L 42,10 A 23,23 0 0 1 49,26 Z" fill="#10B981" fill-opacity="0.22"/>
+    <line x1="26" y1="26" x2="41.5" y2="10.5" stroke="#34D399" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="37.5" cy="14.5" r="3.2" fill="#F59E0B"/>
+    <circle cx="26" cy="26" r="2.8" fill="#F1F5F3"/>
+  </g>
+  <!-- Wordmark -->
+  <text x="70" y="33" font-family="'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif" font-size="21" font-weight="800" letter-spacing="1.6" fill="#F1F5F3">RADAR JULIUS</text>
+  <text x="71" y="49" font-family="'Inter', -apple-system, sans-serif" font-size="9.5" font-weight="600" letter-spacing="2.8" fill="#34D399">INTELIGÊNCIA DE PREÇOS</text>
+</svg>
